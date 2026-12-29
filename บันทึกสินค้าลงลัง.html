@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>บันทึกสินค้าลงลัง</title>
+<meta name="claude:search" content="เว็บบันทึกสินค้าจัดเก็บลงลัง อัปโหลดไฟล์สินค้า ค้นหา สแกนบาร์โค้ด บันทึกจำนวน ล็อต วันหมดอายุ และดูว่าสินค้าอยู่ลังไหน">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600;700&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root{--bg:#eef0ee;--card:#fff;--ink:#1d2320;--mute:#626b66;--line:#cdd3cf;--kraft:#8a5a2b;--on:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#151917;--card:#1f2522;--ink:#e9ede9;--mute:#a0aaa4;--line:#38413c;--kraft:#d5a06a;--on:#1d1408}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#151917;--card:#1f2522;--ink:#e9ede9;--mute:#a0aaa4;--line:#38413c;--kraft:#d5a06a;--on:#1d1408}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans Thai",sans-serif}
+main{max-width:640px;margin:auto;padding:12px}
+h1{font-size:22px;margin:4px 0}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:10px 0}
+button,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:10px;min-width:0}
+button{cursor:pointer}
+.go,nav .on{background:var(--kraft);border-color:var(--kraft);color:var(--on);font-weight:600}
+input{width:100%}
+label{display:block;margin-top:10px;font-size:14px;color:var(--mute)}
+.row{display:flex;gap:6px;flex-wrap:wrap}.row>input{flex:1;width:auto}
+.tag{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--kraft);border-radius:4px;padding:10px;margin-top:8px;overflow-wrap:anywhere}
+small{color:var(--mute)}
+#msg{min-height:24px;font-weight:600;color:var(--kraft)}
+section{display:none}section.on{display:block}
+#scan{position:fixed;inset:0;background:var(--bg);padding:calc(16px + env(safe-area-inset-top,0px)) 16px;display:none;z-index:9;overflow:auto}
+</style></head><body><main>
+<h1>บันทึกสินค้าลงลัง</h1>
+<small id="mode">กำลังโหลดข้อมูล…</small>
+<nav><button data-t="pack" class="on">ลงลัง</button><button data-t="find">ค้นหา</button><button data-t="box">ดูลัง</button><button data-t="file">ไฟล์</button></nav>
+<div id="msg" role="status"></div>
+
+<section id="pack" class="on">
+<label>เลขลัง</label><input id="boxno" placeholder="เช่น A001">
+<label>รหัส / บาร์โค้ด / ชื่อสินค้า</label>
+<div class="row"><input id="q1"><button data-scan="q1">📷 สแกน</button></div>
+<div id="hits"></div><div id="picked"></div>
+<label>จำนวนชิ้น</label><input id="qty" type="number" min="1" inputmode="numeric">
+<label>Lot ผลิต</label><input id="lot">
+<label>วันหมดอายุ</label><input id="exp" type="date">
+<p><button class="go" id="save" style="width:100%">บันทึกลงลัง</button></p>
+</section>
+
+<section id="find"><label>ค้นหาว่าสินค้าอยู่ลังไหน</label>
+<div class="row"><input id="q2" placeholder="รหัส ชื่อ บาร์โค้ด หรือ Lot"><button data-scan="q2">📷 สแกน</button></div><div id="found"></div></section>
+
+<section id="box"><label>เลขลัง (เว้นว่างเพื่อดูทุกลัง)</label><input id="q3"><div id="boxes"></div>
+<p><button id="export">ดาวน์โหลด Excel ทุกลัง</button></p></section>
+
+<section id="file"><label>อัปโหลดไฟล์สินค้า (.xlsx .xls .csv)</label>
+<input id="up" type="file" accept=".xlsx,.xls,.csv">
+<p><small>แถวแรกเป็นหัวตาราง · A รหัสสินค้า · B ชื่อสินค้า · C สถานะ · D บาร์โค้ด<br>ไฟล์ใหม่จะแทนรายการสินค้าเดิม ข้อมูลในลังยังอยู่</small></p><div id="info"></div></section>
+</main>
+<div id="scan"><div id="reader"></div><p id="smsg">เล็งกล้องไปที่บาร์โค้ด</p>
+<label style="font-weight:700;color:var(--ink)">📸 กล้องสดไม่ขึ้น? แตะด้านล่างเพื่อเปิดกล้องถ่ายบาร์โค้ด</label><input id="photo" type="file" accept="image/*" capture="environment">
+<div id="still" hidden></div><p><button id="close">ปิด</button></p></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const say=t=>$('msg').textContent=t;
+let db=null,products=[],boxes={},picked=null,catalog=null;
+const ls={get:k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
+const key=n=>'b'+[...n].map(c=>c.codePointAt(0).toString(36)).join('-');
+
+async function init(){
+  db=window.claude?await claude.use('db'):null;
+  if(!db){products=ls.get('products')||[];boxes=ls.get('boxes')||{};$('mode').textContent='เก็บข้อมูลในเครื่องนี้เท่านั้น';render();return}
+  const fail=()=>say('โหลดข้อมูลไม่สำเร็จ ลองเปิดหน้าใหม่');
+  db.collection('boxes').onSnapshot(s=>{boxes={};s.docs.forEach(d=>boxes[d.id]=d.data());$('mode').textContent='ข้อมูลใช้ร่วมกันทุกเครื่องที่เปิดลิงก์นี้';render()},fail);
+  db.doc('meta/catalog').onSnapshot(async s=>{
+    if(!s.exists)return;
+    const m=s.data();
+    try{const parts=await Promise.all([...Array(m.n).keys()].map(i=>db.doc('products/'+m.gen+'_'+i).get()));
+      catalog=m;products=parts.flatMap(p=>JSON.parse(p.data().rows));render()}catch(e){fail()}
+  },fail);
+}
+
+const match=q=>{q=q.trim().toLowerCase();if(!q)return[];
+  const exact=products.filter(p=>p[0].toLowerCase()===q||p[3].toLowerCase()===q);
+  return exact.length?exact:products.filter(p=>p.join(' ').toLowerCase().includes(q))};
+const card=p=>`<b>${esc(p[1])}</b><br><small>รหัส ${esc(p[0])} · บาร์โค้ด ${esc(p[3])} · สถานะ ${esc(p[2])}</small>`;
+const line=(it,k,i)=>`<div class="tag">${card(it.p)}<br>${esc(it.qty)} ชิ้น · Lot ${esc(it.lot||'-')} · หมดอายุ ${esc(it.exp||'-')}${k?` <button data-del="${k}" data-i="${i}">ลบ</button>`:''}</div>`;
+
+function pick(p){picked=p;$('picked').innerHTML=p?`<div class="tag">✓ ${card(p)}</div>`:'';$('hits').innerHTML=''}
+function suggest(){
+  const h=match($('q1').value);pick(null);
+  if(h.length===1)return pick(h[0]);
+  $('hits').innerHTML=h.slice(0,15).map(p=>`<button class="tag" style="width:100%;text-align:left" data-pick="${products.indexOf(p)}">${card(p)}</button>`).join('')||($('q1').value?'<p>ไม่พบสินค้าในไฟล์</p>':'');
+}
+function render(){
+  $('info').innerHTML=`<div class="tag">สินค้าในระบบ ${products.length} รายการ</div>`;
+  const list=Object.entries(boxes).filter(([k,b])=>b.items.length).sort((a,b)=>a[1].name.localeCompare(b[1].name,'th',{numeric:true}));
+  const q=$('q2').value.trim().toLowerCase();
+  let out='';
+  if(q){const ids=new Set(match(q).map(p=>p[0]));
+    list.forEach(([k,b])=>b.items.forEach(it=>{
+      if(ids.has(it.p[0])||(it.p.join(' ')+' '+it.lot).toLowerCase().includes(q))out+=`<h3>ลัง ${esc(b.name)}</h3>`+line(it)}));
+    out=out||'<p>ยังไม่พบสินค้านี้ในลังใด</p>'}
+  $('found').innerHTML=out;
+  const n=$('q3').value.trim().toLowerCase();
+  $('boxes').innerHTML=list.filter(([k,b])=>!n||b.name.toLowerCase().includes(n)).map(([k,b])=>`<h3>ลัง ${esc(b.name)} <small>${b.items.length} รายการ</small></h3><div class="row"><button data-label="${k}" data-type="pdf">🖨 ใบปะ PDF</button><button data-label="${k}" data-type="png">🖼 ใบปะรูปภาพ</button></div>`+b.items.map((it,i)=>line(it,k,i)).join('')).join('')||'<p>ไม่พบลัง บันทึกสินค้าได้ที่แท็บ “ลงลัง”</p>';
+}
+
+async function changeBox(name,k,fn){
+  if(db){const ref=db.doc('boxes/'+k),s=await ref.get();
+    const b=s.exists?JSON.parse(JSON.stringify(s.data())):{name,items:[]};fn(b);await ref.set(b)}
+  else{const b=boxes[k]||{name,items:[]};fn(b);boxes[k]=b;if(!ls.set('boxes',boxes))throw 0;render()}
+}
+$('save').onclick=async()=>{
+  const name=$('boxno').value.trim().toUpperCase(),qty=+$('qty').value;
+  if(!name||!picked||!(qty>0))return say('ใส่เลขลัง เลือกสินค้า และจำนวนชิ้นให้ครบ');
+  $('save').disabled=true;
+  try{await changeBox(name,key(name),b=>b.items.push({p:picked,qty,lot:$('lot').value.trim(),exp:$('exp').value}));
+    say(`บันทึกลงลัง ${name} แล้ว`);['q1','qty','lot','exp'].forEach(i=>$(i).value='');pick(null)}
+  catch(e){say('บันทึกไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตหรือสิทธิ์การแก้ไข')}
+  $('save').disabled=false;
+};
+
+$('up').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;say('กำลังอ่านไฟล์…');
+  try{
+    const buf=await f.arrayBuffer();let wb;
+    if(/\.csv$/i.test(f.name)){let t=new TextDecoder().decode(buf);if(t.includes('\ufffd'))t=new TextDecoder('windows-874').decode(buf);wb=XLSX.read(t,{type:'string',raw:true})}
+    else wb=XLSX.read(buf);
+    const ws=wb.Sheets[wb.SheetNames[0]],end=XLSX.utils.decode_range(ws['!ref']).e.r,rows=[];
+    for(let r=1;r<=end;r++){
+      const row=[0,1,2,3].map(c=>{const x=ws[XLSX.utils.encode_cell({r,c})];if(!x)return'';
+        return String(x.t==='n'&&/E\+/i.test(x.w)?x.v:(x.w??x.v)).trim()});
+      if(row[0]||row[3])rows.push(row)}
+    if(!rows.length)return say('ไม่พบข้อมูลสินค้าในไฟล์');
+    if(db){const gen='g'+Date.now(),n=Math.ceil(rows.length/300),old=catalog;
+      for(let i=0;i<n;i++){say(`กำลังบันทึก ${i+1}/${n}`);await db.doc('products/'+gen+'_'+i).set({rows:JSON.stringify(rows.slice(i*300,i*300+300))})}
+      await db.doc('meta/catalog').set({gen,n});
+      if(old)for(let i=0;i<old.n;i++)await db.doc('products/'+old.gen+'_'+i).delete();
+    }else if(!ls.set('products',rows))throw 0;
+    products=rows;render();say(`นำเข้าสินค้า ${rows.length} รายการแล้ว`);
+  }catch(err){say('นำเข้าไม่สำเร็จ ตรวจสอบไฟล์หรือสิทธิ์การแก้ไข')}
+  e.target.value='';
+};
+
+$('export').onclick=async()=>{
+  const rows=[['ลัง','รหัสสินค้า','ชื่อสินค้า','สถานะ','บาร์โค้ด','จำนวน','Lot','วันหมดอายุ']];
+  Object.values(boxes).forEach(b=>b.items.forEach(it=>rows.push([b.name,...it.p,it.qty,it.lot,it.exp])));
+  const ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=[10,16,40,12,18,8,14,14].map(wch=>({wch}));
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'ลังสินค้า');
+  await save('carton-list.xlsx',new Blob([XLSX.write(wb,{type:'array',bookType:'xlsx'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+};
+async function save(filename,data){
+  const d=window.claude&&await claude.use('downloads');if(!d)return say('เครื่องนี้ดาวน์โหลดไม่ได้');
+  try{await d.save({filename,data});say('สร้างไฟล์แล้ว')}catch(e){say('ยังไม่ได้ดาวน์โหลด')}
+}
+function pages(b){
+  const out=[],per=9,n=Math.ceil(b.items.length/per),total=b.items.reduce((s,i)=>s+i.qty,0);
+  for(let p=0;p<n;p++){
+    const c=document.createElement('canvas');c.width=1240;c.height=1754;const x=c.getContext('2d');
+    const text=(t,y,size,bold)=>{x.font=(bold?'700 ':'400 ')+size+'px "IBM Plex Sans Thai",sans-serif';x.fillText(t,70,y,1100)};
+    x.fillStyle='#fff';x.fillRect(0,0,1240,1754);x.fillStyle='#000';
+    text('ลัง '+b.name,170,120,true);text(`${b.items.length} รายการ · รวม ${total} ชิ้น · หน้า ${p+1}/${n}`,240,36);
+    x.fillRect(70,270,1100,6);
+    b.items.slice(p*per,p*per+per).forEach((it,i)=>{const y=330+i*154;
+      text(it.p[1],y,40,true);text(`รหัส ${it.p[0]}   บาร์โค้ด ${it.p[3]}`,y+46,30);
+      text(`จำนวน ${it.qty} ชิ้น   Lot ${it.lot||'-'}   หมดอายุ ${it.exp||'-'}`,y+90,34);x.fillRect(70,y+112,1100,2)});
+    out.push(c);
+  }
+  return out;
+}
+async function label(k,type){
+  const b=boxes[k],safe=b.name.replace(/[\\/:*?"<>|]/g,'_');await document.fonts.ready;
+  const list=pages(b);
+  if(type==='pdf'){const pdf=new jspdf.jsPDF({unit:'mm',format:'a4'});
+    list.forEach((c,i)=>{if(i)pdf.addPage();pdf.addImage(c.toDataURL('image/jpeg',.92),'JPEG',0,0,210,297)});
+    return save('box-'+safe+'.pdf',pdf.output('blob'))}
+  const all=document.createElement('canvas');all.width=1240;all.height=1754*list.length;
+  list.forEach((c,i)=>all.getContext('2d').drawImage(c,0,1754*i));
+  all.toBlob(blob=>save('box-'+safe+'.png',blob),'image/png');
+}
+
+let target,scanner,starting;
+async function stop(){await starting;if(scanner){try{await scanner.stop()}catch(e){}scanner=null}$('scan').style.display='none'}
+function got(code){$(target).value=code;target==='q1'?suggest():render();stop()}
+async function scan(id){
+  target=id;$('scan').style.display='block';$('smsg').textContent='เล็งกล้องไปที่บาร์โค้ด';
+  starting=(async()=>{try{const s=new Html5Qrcode('reader');await s.start({facingMode:'environment'},{fps:10,qrbox:{width:260,height:140}},t=>{if(scanner){got(t)}});scanner=s}
+  catch(e){$('smsg').textContent='เปิดกล้องสดไม่ได้ ใช้ปุ่มถ่ายรูปด้านล่าง หรือพิมพ์รหัสแทน'}})();
+}
+$('photo').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+  await starting;if(scanner){try{await scanner.stop()}catch(x){}scanner=null}
+  try{let code;
+    if('BarcodeDetector' in window){try{code=(await new BarcodeDetector().detect(await createImageBitmap(f)))[0]?.rawValue}catch(x){}}
+    got(code||await new Html5Qrcode('still').scanFile(f,false))}catch(x){$('smsg').textContent='อ่านบาร์โค้ดไม่ได้ ถ่ายใหม่ให้ชัดและใกล้ขึ้น'}
+  e.target.value=''};
+$('close').onclick=stop;
+document.onclick=async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.t){document.querySelectorAll('nav button,section').forEach(x=>x.classList.toggle('on',x===b||x.id===d.t));say('')}
+  if(d.scan)scan(d.scan);
+  if(d.label)label(d.label,d.type);
+  if(d.pick){$('q1').value=products[d.pick][0];pick(products[d.pick])}
+  if(d.del){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='กดอีกครั้งเพื่อลบ';return}
+    const it=JSON.stringify(boxes[d.del].items[d.i]);
+    try{await changeBox('',d.del,x=>{const i=x.items.findIndex(y=>JSON.stringify(y)===it);if(i>=0)x.items.splice(i,1)})}catch(err){say('ลบไม่สำเร็จ')}}
+};
+$('q1').oninput=suggest;$('q2').oninput=$('q3').oninput=render;
+init();
+</script></body></html>
